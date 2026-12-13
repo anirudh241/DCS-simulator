@@ -12,7 +12,7 @@ class AlarmSound(QObject):
     def __init__(self, parent=None, effect=None):
         super().__init__(parent)
         self.effect = effect if effect is not None else QSoundEffect(self)
-        self.effect.setVolume(0.25)
+        self.effect.setVolume(0.49)
         self.effect.setSource(QUrl.fromLocalFile(str(Path(__file__).resolve().parents[1] / "assets" / "alarm_buzzer.wav")))
         self._seen = set()
         self._silenced = set()

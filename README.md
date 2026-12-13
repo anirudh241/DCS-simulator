@@ -62,8 +62,8 @@ Acknowledging or clearing the alarm stops its sound. **SILENCE** mutes current
 alarm occurrences without acknowledging or clearing them; new occurrences
 can sound again. Closing the window stops playback.
 
-The **BUZZER** slider controls loudness; zero mutes audio. The default midpoint
-uses 25% audio amplitude with a softly enveloped tone. Actual loudness also
+The **BUZZER** slider controls loudness; zero mutes audio. Its default 70% setting
+maps to 49% playback volume with a softly enveloped tone. Actual loudness also
 depends on Windows volume and the speakers/headphones. The bundled
 `assets/alarm_buzzer.wav` is an original synthesized two-pulse 660 Hz tone
 with a quiet second harmonic and a rest between repetitions.

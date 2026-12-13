@@ -1,338 +1,535 @@
-"""Industrial process mimic for the boiler drum overview display."""
+"""Realistic industrial P&ID mimic for the boiler drum overview."""
 
 from PySide6.QtCore import QPointF, QRectF, Qt
-from PySide6.QtGui import QBrush, QColor, QFont, QPainterPath, QPen, QPolygonF
+from PySide6.QtGui import (
+    QBrush,
+    QColor,
+    QFont,
+    QLinearGradient,
+    QPainterPath,
+    QPen,
+    QPolygonF,
+    QRadialGradient,
+)
 from PySide6.QtWidgets import (
-    QGraphicsEllipseItem, QGraphicsItemGroup, QGraphicsLineItem,
-    QGraphicsPathItem, QGraphicsPolygonItem, QGraphicsRectItem,
+    QGraphicsItem,
+    QGraphicsLineItem,
+    QGraphicsPathItem,
+    QGraphicsPolygonItem,
+    QGraphicsRectItem,
     QGraphicsSimpleTextItem,
 )
 
-from models.alarm import AlarmPriority, DRUM_LEVEL_ALARMS
-from models.drum import MAX_LEVEL
+from models.alarm import AlarmPriority
+
+SCENE_WIDTH = 1460
+SCENE_HEIGHT = 760
+
+LEVEL_MIN_MM = 200.0
+LEVEL_MAX_MM = 850.0
+LL_LIMIT_MM = 350.0
+HH_LIMIT_MM = 650.0
+
+BG_CANVAS = QColor("#11161d")
+PIPE_WATER = QColor("#29b8cc")
+PIPE_STEAM = QColor("#db798b")
+STEEL_DARK = QColor("#242c37")
+STEEL_MID = QColor("#3a4656")
+STEEL_LIGHT = QColor("#8ea0b5")
+FLANGE_COL = QColor("#b0c0d4")
+TEXT_PRIMARY = QColor("#f1f5f9")
+TEXT_MUTED = QColor("#94a3b8")
+TEXT_ACCENT = QColor("#7dd3fc")
+SETPOINT_COLOR = QColor("#f5c451")
+
+ALARM_STYLES = {
+    None: (QColor("#394657"), QColor("#171e28"), QColor("#f1f5f9")),
+    AlarmPriority.WARNING: (QColor("#e5a93c"), QColor("#2f2514"), QColor("#fde68a")),
+    AlarmPriority.CRITICAL: (QColor("#e55967"), QColor("#36191e"), QColor("#fecdd3")),
+}
 
 
-BG = QColor(30, 34, 39)
-SURFACE = QColor(50, 56, 63)
-SURFACE_LIGHT = QColor(67, 74, 82)
-OUTLINE = QColor(135, 145, 154)
-TEXT = QColor(220, 225, 229)
-MUTED = QColor(137, 147, 156)
-NORMAL = QColor(174, 210, 181)
-STEAM = QColor(128, 82, 86)
-WATER = QColor(70, 137, 151)
-WATER_FILL = QColor(44, 119, 137, 180)
-AMBER = QColor(218, 162, 62)
+class DrumVesselItem(QGraphicsItem):
+    """Horizontal cylindrical boiler drum with dished ends, saddles, level sight, and limits."""
 
-PIPE_WIDTH = 5
+    def __init__(self, x: float, y: float, width: float = 310.0, height: float = 176.0):
+        super().__init__()
+        self.setPos(x, y)
+        self._w = width
+        self._h = height
+        self._level_mm = 500.0
+        self._setpoint_mm = 500.0
+        self._alarm_priority: AlarmPriority | None = None
+
+    def boundingRect(self) -> QRectF:
+        return QRectF(-82, -42, self._w + 164, self._h + 88)
+
+    def set_level(self, level_mm: float):
+        level_mm = float(level_mm)
+        if level_mm != self._level_mm:
+            self.prepareGeometryChange()
+            self._level_mm = level_mm
+            self.update()
+
+    def set_setpoint(self, setpoint_mm: float):
+        setpoint_mm = float(setpoint_mm)
+        if setpoint_mm != self._setpoint_mm:
+            self.prepareGeometryChange()
+            self._setpoint_mm = setpoint_mm
+            self.update()
+
+    def set_alarm_priority(self, priority: AlarmPriority | None):
+        if priority != self._alarm_priority:
+            self._alarm_priority = priority
+            self.update()
+
+    def _y_for_level(self, mm: float, inner: QRectF) -> float:
+        clamped = max(LEVEL_MIN_MM, min(LEVEL_MAX_MM, mm))
+        frac = (clamped - LEVEL_MIN_MM) / (LEVEL_MAX_MM - LEVEL_MIN_MM)
+        return inner.bottom() - frac * inner.height()
+
+    def paint(self, painter, _option, _widget=None):
+        painter.setRenderHint(painter.RenderHint.Antialiasing)
+
+        # Concrete/steel support plinth & saddles underneath drum
+        plinth = QRectF(28, self._h + 2, self._w - 56, 8)
+        painter.setPen(QPen(STEEL_MID, 1.0))
+        painter.setBrush(QBrush(STEEL_DARK))
+        painter.drawRoundedRect(plinth, 2, 2)
+
+        for sx in (56.0, self._w - 86.0):
+            saddle = QPolygonF([
+                QPointF(sx + 6, self._h - 14),
+                QPointF(sx + 24, self._h - 14),
+                QPointF(sx + 30, self._h + 3),
+                QPointF(sx, self._h + 3),
+            ])
+            painter.setPen(QPen(STEEL_LIGHT, 1.2))
+            painter.setBrush(QBrush(QColor("#2a3441")))
+            painter.drawPolygon(saddle)
+
+        # Cylindrical vessel body with dished end caps
+        cap_r = self._h * 0.42
+        shell = QRectF(0, 0, self._w, self._h)
+        inner = shell.adjusted(10, 8, -10, -8)
+
+        vessel_path = QPainterPath()
+        vessel_path.addRoundedRect(shell, cap_r, cap_r)
+
+        inner_path = QPainterPath()
+        inner_path.addRoundedRect(inner, cap_r * 0.85, cap_r * 0.85)
+
+        # Steam space gradient
+        steam_grad = QLinearGradient(0, inner.top(), 0, inner.bottom())
+        steam_grad.setColorAt(0.0, QColor(36, 46, 59, 235))
+        steam_grad.setColorAt(1.0, QColor(22, 29, 38, 245))
+
+        painter.save()
+        painter.setClipPath(inner_path)
+        painter.fillRect(inner, QBrush(steam_grad))
+
+        # Liquid fill column
+        liq_top = self._y_for_level(self._level_mm, inner)
+        liq_rect = QRectF(inner.left(), liq_top, inner.width(), max(0.0, inner.bottom() - liq_top))
+        if liq_rect.height() > 0:
+            liq_grad = QLinearGradient(0, liq_rect.top(), 0, liq_rect.bottom())
+            liq_grad.setColorAt(0.0, QColor(41, 184, 204, 190))
+            liq_grad.setColorAt(0.55, QColor(24, 134, 158, 215))
+            liq_grad.setColorAt(1.0, QColor(14, 88, 112, 235))
+            painter.fillRect(liq_rect, QBrush(liq_grad))
+
+            # Bright water surface line
+            painter.setPen(QPen(QColor("#bae6fd"), 1.6))
+            painter.drawLine(QPointF(inner.left(), liq_top), QPointF(inner.right(), liq_top))
+
+        # Cylindrical specular highlight across top third
+        cyl_shine = QLinearGradient(0, shell.top(), 0, shell.bottom())
+        cyl_shine.setColorAt(0.0, QColor(255, 255, 255, 24))
+        cyl_shine.setColorAt(0.22, QColor(255, 255, 255, 4))
+        cyl_shine.setColorAt(0.75, QColor(0, 0, 0, 10))
+        cyl_shine.setColorAt(1.0, QColor(0, 0, 0, 55))
+        painter.fillRect(shell, QBrush(cyl_shine))
+
+        # End-cap seam lines
+        seam_pen = QPen(QColor(148, 163, 184, 55), 1.0)
+        painter.setPen(seam_pen)
+        painter.drawArc(QRectF(6, 8, 42, self._h - 16), 90 * 16, 180 * 16)
+        painter.drawArc(QRectF(self._w - 48, 8, 42, self._h - 16), -90 * 16, 180 * 16)
+        painter.restore()
+
+        # LL and HH alarm threshold lines
+        for mm, label, col in (
+            (HH_LIMIT_MM, f"HH {int(HH_LIMIT_MM)}", QColor("#f87171")),
+            (LL_LIMIT_MM, f"LL {int(LL_LIMIT_MM)}", QColor("#fbbf24")),
+        ):
+            ty = self._y_for_level(mm, inner)
+            painter.setPen(QPen(col, 1.1, Qt.PenStyle.DashLine))
+            painter.drawLine(QPointF(inner.left() + 14, ty), QPointF(inner.right() - 14, ty))
+            painter.setFont(QFont("Consolas", 8, QFont.Weight.Bold))
+            painter.setPen(col)
+            painter.drawText(
+                QRectF(-78, ty - 8, 70, 16),
+                Qt.AlignmentFlag.AlignRight | Qt.AlignmentFlag.AlignVCenter,
+                label,
+            )
+
+        # Active setpoint line & badge below drum
+        sp_y = self._y_for_level(self._setpoint_mm, inner)
+        painter.setPen(QPen(SETPOINT_COLOR, 1.8))
+        painter.drawLine(QPointF(inner.left() + 10, sp_y), QPointF(inner.right() - 10, sp_y))
+
+        painter.setFont(QFont("Consolas", 8, QFont.Weight.Bold))
+        painter.setPen(SETPOINT_COLOR)
+        painter.drawText(
+            QRectF(0, self._h + 13, self._w, 18),
+            Qt.AlignmentFlag.AlignHCenter | Qt.AlignmentFlag.AlignTop,
+            f"SP  {self._setpoint_mm:.1f} mm",
+        )
+
+        # Outer drum outline (alarm-aware)
+        stroke_col, _, _ = ALARM_STYLES[self._alarm_priority]
+        border_col = stroke_col if self._alarm_priority is not None else QColor("#8fa1b6")
+        border_w = 2.6 if self._alarm_priority is not None else 2.0
+        painter.setPen(QPen(border_col, border_w))
+        painter.setBrush(Qt.BrushStyle.NoBrush)
+        painter.drawPath(vessel_path)
+
+        # Vessel nameplate in steam dome
+        painter.setFont(QFont("Segoe UI", 9, QFont.Weight.Bold))
+        painter.setPen(TEXT_PRIMARY)
+        painter.drawText(
+            QRectF(0, 14, self._w, 18),
+            Qt.AlignmentFlag.AlignHCenter,
+            "BOILER DRUM  ·  V-101",
+        )
 
 
-def _text(scene, value, x, y, size=10, color=TEXT, bold=False):
-    item = QGraphicsSimpleTextItem(value)
-    item.setFont(QFont("Consolas", size, QFont.Weight.Bold if bold else QFont.Weight.Normal))
-    item.setBrush(QBrush(color))
-    item.setPos(x, y)
-    scene.addItem(item)
-    return item
+class TagCallout(QGraphicsRectItem):
+    """Compact instrument readout badge with accent strip, tag ID, and live value."""
+
+    def __init__(
+        self,
+        tag_code: str,
+        title: str,
+        unit: str,
+        x: float,
+        y: float,
+        w: float = 172.0,
+        h: float = 58.0,
+        accent: QColor = TEXT_ACCENT,
+    ):
+        super().__init__(0, 0, w, h)
+        self.setPos(x, y)
+        self._w = w
+        self._h = h
+        self._unit = unit
+        self._accent = accent
+        self._alarm_priority: AlarmPriority | None = None
+
+        self.setBrush(QBrush(QColor("#171e28")))
+        self.setPen(QPen(QColor("#364252"), 1.2))
+
+        self._accent_bar = QGraphicsRectItem(0, 0, 4, h, self)
+        self._accent_bar.setBrush(QBrush(accent))
+        self._accent_bar.setPen(QPen(Qt.PenStyle.NoPen))
+
+        self._code_item = QGraphicsSimpleTextItem(f"{tag_code} · {title.upper()}", self)
+        self._code_item.setFont(QFont("Consolas", 7, QFont.Weight.Bold))
+        self._code_item.setBrush(QBrush(accent))
+        self._code_item.setPos(11, 7)
+
+        self._val_item = QGraphicsSimpleTextItem(f"-- {unit}".strip(), self)
+        self._val_item.setFont(QFont("Consolas", 13, QFont.Weight.Bold))
+        self._val_item.setBrush(QBrush(TEXT_PRIMARY))
+        self._val_item.setPos(11, 24)
+
+    def set_value(self, value_str: str):
+        suffix = f" {self._unit}" if self._unit else ""
+        self._val_item.setText(f"{value_str}{suffix}")
+
+    def set_alarm_priority(self, priority: AlarmPriority | None):
+        if priority == self._alarm_priority:
+            return
+        self._alarm_priority = priority
+        border_col, fill_col, val_col = ALARM_STYLES[priority]
+        self.setBrush(QBrush(fill_col))
+        self.setPen(QPen(border_col, 2.0 if priority is not None else 1.2))
+        self._accent_bar.setBrush(QBrush(border_col if priority is not None else self._accent))
+        self._val_item.setBrush(QBrush(val_col))
 
 
-def _pipe(scene, points, color):
-    pen = QPen(color, PIPE_WIDTH, Qt.PenStyle.SolidLine,
-               Qt.PenCapStyle.SquareCap, Qt.PenJoinStyle.MiterJoin)
-    for start, end in zip(points, points[1:]):
-        line = QGraphicsLineItem(start.x(), start.y(), end.x(), end.y())
-        line.setPen(pen)
-        scene.addItem(line)
-
-
-def _arrow(scene, x, y, direction, color):
-    if direction == "right":
-        points = [QPointF(x - 8, y - 6), QPointF(x + 8, y), QPointF(x - 8, y + 6)]
-    elif direction == "left":
-        points = [QPointF(x + 8, y - 6), QPointF(x - 8, y), QPointF(x + 8, y + 6)]
-    elif direction == "up":
-        points = [QPointF(x - 6, y + 8), QPointF(x, y - 8), QPointF(x + 6, y + 8)]
+def _add_flange(scene, x: float, y: float, horizontal: bool, color: QColor):
+    if horizontal:
+        rect = QGraphicsRectItem(x - 2, y - 7, 4, 14)
     else:
-        points = [QPointF(x - 6, y - 8), QPointF(x, y + 8), QPointF(x + 6, y - 8)]
-    item = QGraphicsPolygonItem(QPolygonF(points))
+        rect = QGraphicsRectItem(x - 7, y - 2, 14, 4)
+    rect.setBrush(QBrush(color))
+    rect.setPen(QPen(QColor("#0f141b"), 1.0))
+    scene.addItem(rect)
+
+
+def _add_pipe(scene, points: list[tuple[float, float]], color: QColor, width: float = 5.0):
+    path = QPainterPath()
+    path.moveTo(points[0][0], points[0][1])
+    for px, py in points[1:]:
+        path.lineTo(px, py)
+
+    # Dark outer casing for depth
+    casing = QGraphicsPathItem(path)
+    casing.setPen(
+        QPen(
+            QColor("#0c1016"),
+            width + 3.0,
+            Qt.PenStyle.SolidLine,
+            Qt.PenCapStyle.RoundCap,
+            Qt.PenJoinStyle.RoundJoin,
+        )
+    )
+    scene.addItem(casing)
+
+    # Colored process core
+    core = QGraphicsPathItem(path)
+    core.setPen(
+        QPen(
+            color,
+            width,
+            Qt.PenStyle.SolidLine,
+            Qt.PenCapStyle.RoundCap,
+            Qt.PenJoinStyle.RoundJoin,
+        )
+    )
+    scene.addItem(core)
+
+
+def _add_arrow(scene, x: float, y: float, angle_deg: float, color: QColor, size: float = 7.0):
+    poly = QPolygonF([
+        QPointF(size, 0),
+        QPointF(-size * 0.75, -size * 0.65),
+        QPointF(-size * 0.35, 0),
+        QPointF(-size * 0.75, size * 0.65),
+    ])
+    item = QGraphicsPolygonItem(poly)
+    item.setPos(x, y)
+    item.setRotation(angle_deg)
     item.setBrush(QBrush(color))
-    item.setPen(QPen(color, 1))
+    item.setPen(QPen(Qt.PenStyle.NoPen))
     scene.addItem(item)
 
 
-class InstrumentTag(QGraphicsItemGroup):
-    """Two-line process tag with a restrained normal-state treatment."""
-
-    def __init__(self, tag_id, label, value, unit, x, y, width=210):
-        super().__init__()
-        height = 86
-        self.background = QGraphicsRectItem(0, 0, width, height)
-        self.background.setBrush(QBrush(QColor(25, 29, 34)))
-        self.background.setPen(QPen(QColor(74, 82, 90), 1))
-        self.addToGroup(self.background)
-
-        tag_item = QGraphicsSimpleTextItem(tag_id)
-        tag_item.setFont(QFont("Consolas", 10, QFont.Weight.Bold))
-        tag_item.setBrush(QBrush(MUTED))
-        tag_item.setPos(10, 5)
-        self.addToGroup(tag_item)
-
-        label_item = QGraphicsSimpleTextItem(label.upper())
-        label_item.setFont(QFont("Segoe UI", 10))
-        label_item.setBrush(QBrush(MUTED))
-        label_item.setPos(10, 25)
-        self.addToGroup(label_item)
-
-        self.value_item = QGraphicsSimpleTextItem(f"{value} {unit}")
-        self.value_item.setFont(QFont("Consolas", 17, QFont.Weight.Bold))
-        self.value_item.setBrush(QBrush(NORMAL))
-        self.value_item.setPos(10, 49)
-        self.addToGroup(self.value_item)
-        self.unit = unit
-        self.setPos(x, y)
-
-    def set_value(self, value):
-        self.value_item.setText(f"{value} {self.unit}")
-
-    def set_alarm_priority(self, priority):
-        """Reserve colour for an abnormal process condition."""
-        if priority is AlarmPriority.CRITICAL:
-            color = QColor(224, 91, 91)
-            background = QColor(59, 35, 37)
-        elif priority is AlarmPriority.WARNING:
-            color = AMBER
-            background = QColor(59, 48, 32)
-        else:
-            color = NORMAL
-            background = QColor(25, 29, 34)
-
-        self.value_item.setBrush(QBrush(color))
-        self.background.setBrush(QBrush(background))
-        self.background.setPen(QPen(color, 2 if priority is not None else 1))
+def _add_label(scene, text: str, x: float, y: float, centered_on_x: float | None = None, color: QColor = TEXT_MUTED):
+    label = QGraphicsSimpleTextItem(text)
+    label.setFont(QFont("Segoe UI", 8, QFont.Weight.Bold))
+    label.setBrush(QBrush(color))
+    if centered_on_x is not None:
+        x = centered_on_x - label.boundingRect().width() / 2.0
+    label.setPos(x, y)
+    scene.addItem(label)
+    return label
 
 
-class DrumVisual(QGraphicsItemGroup):
-    """Horizontal drum with a live liquid fill and level scale."""
+def _draw_turbine_unit(scene, cx: float, cy: float):
+    # Skid baseplate
+    skid = QGraphicsRectItem(cx - 72, cy + 34, 184, 7)
+    skid.setBrush(QBrush(STEEL_DARK))
+    skid.setPen(QPen(STEEL_MID, 1.0))
+    scene.addItem(skid)
 
-    def __init__(self, x, y, width=360, height=170):
-        super().__init__()
-        self.x0, self.y0 = x, y
-        self.width, self.height = width, height
+    # Bearing pedestals
+    for bx in (cx - 60, cx + 44, cx + 92):
+        ped = QGraphicsRectItem(bx - 6, cy + 6, 12, 28)
+        ped.setBrush(QBrush(STEEL_MID))
+        ped.setPen(QPen(STEEL_LIGHT, 1.0))
+        scene.addItem(ped)
 
-        self.shell = QGraphicsPathItem(self._ellipse_path(0, 0, width, height))
-        self.shell.setBrush(QBrush(SURFACE))
-        self.shell.setPen(QPen(OUTLINE, 3))
-        self.addToGroup(self.shell)
+    # Tapered multi-stage steam turbine shell with gradient
+    casing = QPolygonF([
+        QPointF(cx - 50, cy - 16),
+        QPointF(cx + 42, cy - 28),
+        QPointF(cx + 42, cy + 28),
+        QPointF(cx - 50, cy + 16),
+    ])
+    turb_grad = QLinearGradient(0, cy - 28, 0, cy + 28)
+    turb_grad.setColorAt(0.0, QColor("#49586b"))
+    turb_grad.setColorAt(0.5, QColor("#2c3643"))
+    turb_grad.setColorAt(1.0, QColor("#1b222c"))
 
-        self.fill = QGraphicsPathItem()
-        self.fill.setBrush(QBrush(WATER_FILL))
-        self.fill.setPen(QPen(Qt.PenStyle.NoPen))
-        self.addToGroup(self.fill)
+    item = QGraphicsPolygonItem(casing)
+    item.setBrush(QBrush(turb_grad))
+    item.setPen(QPen(FLANGE_COL, 1.8))
+    scene.addItem(item)
 
-        centerline = QGraphicsLineItem(24, height / 2, width - 24, height / 2)
-        centerline.setPen(QPen(QColor(94, 104, 113), 1, Qt.PenStyle.DashLine))
-        self.addToGroup(centerline)
+    # Stage ribs & flange
+    for dx in (-24, -4, 16):
+        rib = QGraphicsLineItem(cx + dx, cy - 15 - max(0, dx + 24) * 0.2, cx + dx, cy + 15 + max(0, dx + 24) * 0.2)
+        rib.setPen(QPen(QColor("#78889c"), 1.3))
+        scene.addItem(rib)
 
-        label = QGraphicsSimpleTextItem("BOILER DRUM")
-        label.setFont(QFont("Segoe UI", 13, QFont.Weight.Bold))
-        label.setBrush(QBrush(TEXT))
-        label.setPos(width / 2 - 58, 17)
-        self.addToGroup(label)
+    # Rotor shaft + generator housing
+    shaft = QGraphicsLineItem(cx - 64, cy + 6, cx + 86, cy + 6)
+    shaft.setPen(QPen(QColor("#cbd5e1"), 2.2))
+    scene.addItem(shaft)
 
-        tag = QGraphicsSimpleTextItem("V-101")
-        tag.setFont(QFont("Consolas", 8))
-        tag.setBrush(QBrush(MUTED))
-        tag.setPos(width / 2 - 18, 39)
-        self.addToGroup(tag)
+    gen = QGraphicsRectItem(cx + 80, cy - 10, 32, 32)
+    gen.setBrush(QBrush(QColor("#252f3b")))
+    gen.setPen(QPen(STEEL_LIGHT, 1.5))
+    scene.addItem(gen)
 
-        for definition in DRUM_LEVEL_ALARMS:
-            if definition.priority is not AlarmPriority.CRITICAL:
-                continue
-            name = "HH" if definition.key.endswith("high_high") else "LL"
-            yy = height * (1 - definition.limit / MAX_LEVEL)
-            mark = QGraphicsLineItem(-20, yy, 20, yy)
-            mark.setPen(QPen(MUTED, 1))
-            self.addToGroup(mark)
-            text = QGraphicsSimpleTextItem(f"{name} {definition.limit:.0f}")
-            text.setFont(QFont("Consolas", 10, QFont.Weight.Bold))
-            text.setBrush(QBrush(AMBER))
-            text.setPos(-text.boundingRect().width() - 25, yy - 9)
-            self.addToGroup(text)
-
-        self.setpoint_line = QGraphicsLineItem()
-        self.setpoint_line.setPen(QPen(QColor("#e4bb72"), 2, Qt.PenStyle.DashLine))
-        self.addToGroup(self.setpoint_line)
-        self.setpoint_label = QGraphicsSimpleTextItem()
-        self.setpoint_label.setFont(QFont("Consolas", 10, QFont.Weight.Bold))
-        self.setpoint_label.setBrush(QBrush(QColor("#e4bb72")))
-        self.setpoint_label.setPos(80, height + 18)
-        self.addToGroup(self.setpoint_label)
-        self.set_setpoint(500.0)
-
-        self.setPos(x, y)
-        self.set_level(500.0)
-
-    @staticmethod
-    def _ellipse_path(x, y, width, height):
-        path = QPainterPath()
-        path.addEllipse(QRectF(x, y, width, height))
-        return path
-
-    def set_level(self, level_mm):
-        fraction = max(0.0, min(1.0, level_mm / MAX_LEVEL))
-        top = self.height * (1.0 - fraction)
-        liquid_box = QPainterPath()
-        liquid_box.addRect(QRectF(0, top, self.width, self.height - top))
-        self.fill.setPath(self._ellipse_path(0, 0, self.width, self.height).intersected(liquid_box))
-
-    def set_setpoint(self, setpoint_mm):
-        yy = self.height * (1 - max(0.0, min(1.0, setpoint_mm / MAX_LEVEL)))
-        self.setpoint_line.setLine(30, yy, self.width - 30, yy)
-        self.setpoint_label.setText(f"SP {setpoint_mm:.1f} mm")
-
-    def set_alarm_priority(self, priority):
-        if priority is AlarmPriority.CRITICAL:
-            self.shell.setPen(QPen(QColor(224, 91, 91), 4))
-        elif priority is AlarmPriority.WARNING:
-            self.shell.setPen(QPen(AMBER, 4))
-        else:
-            self.shell.setPen(QPen(OUTLINE, 3))
+    _add_label(scene, "STEAM TURBINE · T-101", 0, cy + 46, centered_on_x=cx + 12)
 
 
-def _turbine(scene, x, y):
-    path = QPainterPath()
-    path.moveTo(x, y + 35)
-    path.lineTo(x + 54, y + 12)
-    path.lineTo(x + 170, y + 12)
-    path.lineTo(x + 225, y + 35)
-    path.lineTo(x + 170, y + 58)
-    path.lineTo(x + 54, y + 58)
-    path.closeSubpath()
-    body = QGraphicsPathItem(path)
-    body.setBrush(QBrush(SURFACE))
-    body.setPen(QPen(OUTLINE, 2))
-    scene.addItem(body)
-    for xx in (x + 80, x + 130, x + 180):
-        blade = QGraphicsLineItem(xx, y + 17, xx - 18, y + 53)
-        blade.setPen(QPen(SURFACE_LIGHT, 4))
-        scene.addItem(blade)
-    _text(scene, "STEAM TURBINE", x + 58, y + 75, 10, TEXT, True)
-    _text(scene, "T-101", x + 98, y + 94, 8, MUTED)
+def _draw_condenser_unit(scene, x: float, y: float, w: float = 208.0, h: float = 88.0):
+    # Support legs
+    for lx in (x + 24, x + w - 36):
+        leg = QGraphicsRectItem(lx, y + h + 8, 12, 12)
+        leg.setBrush(QBrush(STEEL_DARK))
+        leg.setPen(QPen(STEEL_MID, 1.0))
+        scene.addItem(leg)
+
+    # Shell + end flanges
+    shell = QGraphicsRectItem(x, y, w, h)
+    cond_grad = QLinearGradient(0, y, 0, y + h)
+    cond_grad.setColorAt(0.0, QColor("#364252"))
+    cond_grad.setColorAt(0.5, QColor("#212934"))
+    cond_grad.setColorAt(1.0, QColor("#151b23"))
+    shell.setBrush(QBrush(cond_grad))
+    shell.setPen(QPen(FLANGE_COL, 1.8))
+    scene.addItem(shell)
+
+    for fx in (x - 4, x + w):
+        flange = QGraphicsRectItem(fx, y - 4, 4, h + 8)
+        flange.setBrush(QBrush(FLANGE_COL))
+        flange.setPen(QPen(QColor("#0f141b"), 1.0))
+        scene.addItem(flange)
+
+    # Tube bundle & condensate pool at bottom
+    for ty in (y + 18, y + 32, y + 46):
+        tube = QGraphicsLineItem(x + 14, ty, x + w - 14, ty)
+        tube.setPen(QPen(QColor("#64748b"), 1.2))
+        scene.addItem(tube)
+
+    hotwell = QGraphicsRectItem(x + 12, y + h - 22, w - 24, 16)
+    hotwell.setBrush(QBrush(QColor(41, 184, 204, 115)))
+    hotwell.setPen(QPen(PIPE_WATER, 1.0))
+    scene.addItem(hotwell)
+
+    _add_label(scene, "SURFACE CONDENSER · C-101", 0, y + h + 24, centered_on_x=x + w / 2.0)
 
 
-def _condenser(scene, x, y):
-    body = QGraphicsRectItem(x, y, 210, 120)
-    body.setBrush(QBrush(SURFACE))
-    body.setPen(QPen(OUTLINE, 2))
-    scene.addItem(body)
-    left = QGraphicsEllipseItem(x - 18, y, 36, 120)
-    right = QGraphicsEllipseItem(x + 192, y, 36, 120)
-    for cap in (left, right):
-        cap.setBrush(QBrush(SURFACE_LIGHT))
-        cap.setPen(QPen(OUTLINE, 2))
-        scene.addItem(cap)
-    for offset in (31, 56, 81):
-        line = QGraphicsLineItem(x + 18, y + offset, x + 192, y + offset)
-        line.setPen(QPen(QColor(93, 103, 112), 2))
-        scene.addItem(line)
-    _text(scene, "SURFACE CONDENSER", x + 27, y + 137, 10, TEXT, True)
-    _text(scene, "C-101", x + 83, y + 156, 8, MUTED)
+def _draw_pump_skid(scene, cx: float, cy: float):
+    # Baseplate
+    skid = QGraphicsRectItem(cx - 56, cy + 24, 112, 6)
+    skid.setBrush(QBrush(STEEL_DARK))
+    skid.setPen(QPen(STEEL_MID, 1.0))
+    scene.addItem(skid)
+
+    # Motor block on right
+    motor = QGraphicsRectItem(cx + 18, cy - 8, 30, 32)
+    motor.setBrush(QBrush(QColor("#26303d")))
+    motor.setPen(QPen(STEEL_LIGHT, 1.4))
+    scene.addItem(motor)
+
+    # Volute pump casing on left
+    r = 21.0
+    vol_grad = QRadialGradient(cx - 12, cy + 4, r)
+    vol_grad.setColorAt(0.0, QColor("#3a4859"))
+    vol_grad.setColorAt(1.0, QColor("#1b222c"))
+    casing = scene.addEllipse(cx - 12 - r, cy + 8 - r, r * 2, r * 2, QPen(FLANGE_COL, 1.8), QBrush(vol_grad))
+    casing.setFlag(QGraphicsItem.GraphicsItemFlag.ItemIsSelectable, False)
+
+    # Impeller blades
+    for angle in (0, 120, 240):
+        blade = QPolygonF([
+            QPointF(0, 0),
+            QPointF(12, -5),
+            QPointF(14, 3),
+        ])
+        item = QGraphicsPolygonItem(blade)
+        item.setPos(cx - 12, cy + 8)
+        item.setRotation(angle)
+        item.setBrush(QBrush(PIPE_WATER))
+        item.setPen(QPen(Qt.PenStyle.NoPen))
+        scene.addItem(item)
+
+    _add_label(scene, "FEEDWATER PUMP · BFP-01", 0, cy + 34, centered_on_x=cx)
 
 
-def _pump(scene, cx, cy):
-    outer = QGraphicsEllipseItem(cx - 31, cy - 31, 62, 62)
-    outer.setBrush(QBrush(SURFACE))
-    outer.setPen(QPen(OUTLINE, 2))
-    scene.addItem(outer)
-    impeller = QGraphicsPathItem()
-    path = QPainterPath()
-    path.moveTo(cx - 13, cy + 16)
-    path.cubicTo(cx + 28, cy + 13, cx + 27, cy - 22, cx - 8, cy - 18)
-    path.cubicTo(cx + 4, cy - 5, cx + 5, cy + 7, cx - 13, cy + 16)
-    impeller.setPath(path)
-    impeller.setBrush(QBrush(WATER))
-    impeller.setPen(QPen(WATER, 2))
-    scene.addItem(impeller)
-    status = QGraphicsEllipseItem(cx + 19, cy - 35, 13, 13)
-    status.setBrush(QBrush(NORMAL))
-    status.setPen(QPen(BG, 2))
-    scene.addItem(status)
-    _text(scene, "BFP-01", cx - 26, cy + 42, 9, TEXT, True)
-    _text(scene, "FEEDWATER PUMP", cx - 65, cy + 62, 9, MUTED)
+def _draw_control_valve(scene, cx: float, cy: float):
+    s = 17.0
+    left_cone = QPolygonF([QPointF(cx - s, cy - s * 0.75), QPointF(cx, cy), QPointF(cx - s, cy + s * 0.75)])
+    right_cone = QPolygonF([QPointF(cx + s, cy - s * 0.75), QPointF(cx, cy), QPointF(cx + s, cy + s * 0.75)])
 
+    for poly in (left_cone, right_cone):
+        item = QGraphicsPolygonItem(poly)
+        item.setBrush(QBrush(QColor("#1a222c")))
+        item.setPen(QPen(PIPE_WATER, 2.0))
+        scene.addItem(item)
 
-def _valve(scene, cx, cy):
-    left = QGraphicsPolygonItem(QPolygonF([
-        QPointF(cx - 30, cy - 20), QPointF(cx, cy), QPointF(cx - 30, cy + 20)
-    ]))
-    right = QGraphicsPolygonItem(QPolygonF([
-        QPointF(cx + 30, cy - 20), QPointF(cx, cy), QPointF(cx + 30, cy + 20)
-    ]))
-    for side in (left, right):
-        side.setBrush(QBrush(SURFACE))
-        side.setPen(QPen(OUTLINE, 2))
-        scene.addItem(side)
-    stem = QGraphicsLineItem(cx, cy, cx, cy - 35)
-    stem.setPen(QPen(OUTLINE, 2))
+    _add_flange(scene, cx - s, cy, horizontal=False, color=FLANGE_COL)
+    _add_flange(scene, cx + s, cy, horizontal=False, color=FLANGE_COL)
+
+    stem = QGraphicsLineItem(cx, cy, cx, cy - s - 13)
+    stem.setPen(QPen(QColor("#cbd5e1"), 1.8))
     scene.addItem(stem)
-    actuator = QGraphicsRectItem(cx - 18, cy - 55, 36, 20)
-    actuator.setBrush(QBrush(SURFACE_LIGHT))
-    actuator.setPen(QPen(OUTLINE, 2))
-    scene.addItem(actuator)
-    _text(scene, "FCV-001", cx - 31, cy + 31, 9, TEXT, True)
+
+    actuator = scene.addEllipse(cx - 12, cy - s - 24, 24, 12, QPen(FLANGE_COL, 1.6), QBrush(QColor("#222b37")))
+    actuator.setFlag(QGraphicsItem.GraphicsItemFlag.ItemIsSelectable, False)
+
+    _add_label(scene, "FCV-001", 0, cy + s + 8, centered_on_x=cx)
 
 
-def build_layout(scene):
-    """Build the overview and return live tag objects used by MainWindow."""
-    _text(scene, "MAIN STEAM", 110, 55, 10, MUTED, True)
-    _text(scene, "TURBINE / CONDENSATE", 862, 55, 10, MUTED, True)
-    _text(scene, "FEEDWATER RETURN", 110, 650, 10, MUTED, True)
+def build_layout(scene) -> dict[str, object]:
+    """Build a realistic P&ID mimic for the boiler drum loop and return updatable items."""
+    scene.clear()
+    scene.setBackgroundBrush(QBrush(BG_CANVAS))
 
-    drum = DrumVisual(105, 245)
-    scene.addItem(drum)
-    _turbine(scene, 700, 175)
-    _condenser(scene, 1125, 245)
-    _pump(scene, 930, 575)
-    _valve(scene, 490, 575)
+    # Header & bottom flow labels
+    _add_label(scene, "MAIN STEAM HEADER", 220, 62, color=PIPE_STEAM)
+    _add_label(scene, "CONDENSATE & FEEDWATER RETURN", 220, 656, color=PIPE_WATER)
 
-    steam_points = [
-        QPointF(210, 245), QPointF(210, 105), QPointF(813, 105),
-        QPointF(813, 187),
-    ]
-    _pipe(scene, steam_points, STEAM)
-    _arrow(scene, 420, 105, "right", STEAM)
-    _arrow(scene, 640, 105, "right", STEAM)
-    _arrow(scene, 813, 150, "down", STEAM)
+    # Steam header: Drum nozzle (365, 225) -> up to header (y=96) -> across to turbine inlet (810, 224)
+    _add_pipe(scene, [(365, 225), (365, 96), (810, 96), (810, 224)], PIPE_STEAM, width=5.0)
+    _add_flange(scene, 365, 219, horizontal=False, color=FLANGE_COL)
+    _add_flange(scene, 810, 216, horizontal=False, color=FLANGE_COL)
+    _add_arrow(scene, 595, 96, 0, PIPE_STEAM)
+    _add_arrow(scene, 810, 162, 90, PIPE_STEAM)
 
-    exhaust_points = [
-        QPointF(925, 210), QPointF(1045, 210), QPointF(1045, 305),
-        QPointF(1125, 305),
-    ]
-    _pipe(scene, exhaust_points, STEAM)
-    _arrow(scene, 1010, 210, "right", STEAM)
-    _arrow(scene, 1082, 305, "right", STEAM)
+    # Turbine exhaust (852, 246) -> across -> down to condenser top nozzle (1144, 320)
+    _add_pipe(scene, [(852, 246), (1144, 246), (1144, 320)], PIPE_STEAM, width=4.5)
+    _add_flange(scene, 1144, 316, horizontal=False, color=FLANGE_COL)
+    _add_arrow(scene, 1005, 246, 0, PIPE_STEAM)
+    _add_arrow(scene, 1144, 286, 90, PIPE_STEAM)
 
-    water_points = [
-        QPointF(1230, 365), QPointF(1230, 575), QPointF(961, 575),
-        QPointF(899, 575), QPointF(520, 575), QPointF(460, 575),
-        QPointF(285, 575), QPointF(285, 415),
-    ]
-    _pipe(scene, water_points, WATER)
-    _arrow(scene, 1130, 575, "left", WATER)
-    _arrow(scene, 735, 575, "left", WATER)
-    _arrow(scene, 375, 575, "left", WATER)
-    _arrow(scene, 285, 480, "up", WATER)
+    # Condensate & feedwater return: Condenser bottom (1144, 408) -> down to y=620 -> left to drum (365, 401)
+    _add_pipe(scene, [(1144, 408), (1144, 620), (365, 620), (365, 401)], PIPE_WATER, width=5.0)
+    _add_flange(scene, 1144, 412, horizontal=False, color=FLANGE_COL)
+    _add_flange(scene, 365, 407, horizontal=False, color=FLANGE_COL)
+    _add_arrow(scene, 995, 620, 180, PIPE_WATER)
+    _add_arrow(scene, 690, 620, 180, PIPE_WATER)
+    _add_arrow(scene, 365, 510, -90, PIPE_WATER)
 
-    tags = {
-        "level": InstrumentTag("01LT001", "Drum level", "500.0", "mm", 500, 290),
-        "pressure": InstrumentTag("01PT001", "Drum pressure", "165.0", "bar", 500, 390),
-        "temperature": InstrumentTag("01TT001", "Main steam temp", "540.0", "°C", 330, 125),
-        "steam_demand": InstrumentTag("01LD001", "Load demand", "60.0", "%", 1085, 55),
-        "steam_flow": InstrumentTag("01FT002", "Steam flow", "60.0", "%", 850, 55),
-        "feedwater": InstrumentTag("01FT001", "Feedwater flow", "60.0", "%", 630, 660),
-        "valve": InstrumentTag("01FCV001", "Valve position", "60.0", "%", 390, 660),
+    # Equipment
+    drum_item = DrumVesselItem(220, 225, width=310, height=176)
+    scene.addItem(drum_item)
+
+    _draw_turbine_unit(scene, 815, 240)
+    _draw_condenser_unit(scene, 1040, 320, w=208, h=88)
+    _draw_pump_skid(scene, 845, 620)
+    _draw_control_valve(scene, 535, 620)
+
+    # Well-spaced instrument callouts
+    tags: dict[str, object] = {
+        "drum_visual": drum_item,
+        "temperature": TagCallout("01TT001", "Steam Temp", "°C", 405, 116, w=172, h=58, accent=PIPE_STEAM),
+        "steam_flow": TagCallout("01FT002", "Steam Flow", "%", 885, 116, w=172, h=58, accent=PIPE_STEAM),
+        "steam_demand": TagCallout("01LD001", "Load Demand", "%", 1074, 116, w=172, h=58, accent=PIPE_STEAM),
+        "level": TagCallout("01LT001", "Drum Level", "mm", 558, 232, w=172, h=58, accent=PIPE_WATER),
+        "pressure": TagCallout("01PT001", "Drum Pressure", "bar", 558, 304, w=172, h=58, accent=TEXT_ACCENT),
+        "valve": TagCallout("01FCV001", "Valve Cmd", "%", 448, 496, w=172, h=58, accent=PIPE_WATER),
+        "feedwater": TagCallout("01FT001", "Feedwater", "%", 758, 496, w=172, h=58, accent=PIPE_WATER),
     }
-    for tag in tags.values():
-        scene.addItem(tag)
-    tags["drum_visual"] = drum
+
+    for item in tags.values():
+        if isinstance(item, TagCallout):
+            scene.addItem(item)
+
     return tags

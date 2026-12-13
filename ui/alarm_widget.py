@@ -115,8 +115,8 @@ class AlarmDashboard(QWidget):
         self.setObjectName("alarmDashboard")
 
         root = QVBoxLayout(self)
-        root.setContentsMargins(12, 12, 12, 10)
-        root.setSpacing(10)
+        root.setContentsMargins(16, 16, 16, 14)
+        root.setSpacing(12)
         root.addLayout(self._build_header())
 
         self.table_model = AlarmTableModel(self)
@@ -225,14 +225,14 @@ class AlarmDashboard(QWidget):
 
 
 ALARM_STYLESHEET = """
-#alarmDashboard { background: #1b1f24; }
-#alarmSummaryNormal, #alarmSummaryActive { padding: 5px 9px; font-family: Consolas; font-size: 10px; font-weight: 800; }
-#alarmSummaryNormal { color: #9bd4a7; background: #24332a; border: 1px solid #3e6046; }
-#alarmSummaryActive { color: #ffd28a; background: #3b3020; border: 1px solid #765b2e; }
-#alarmTable { color: #d9dde1; background: #1e2227; alternate-background-color: #22272d; border: 1px solid #363e46; gridline-color: #343b43; selection-background-color: #354b53; selection-color: #f3f5f6; }
-#alarmTable QHeaderView::section { color: #aeb6be; background: #272d33; border: 0; border-right: 1px solid #3d454d; border-bottom: 1px solid #3d454d; padding: 7px; font-size: 9px; font-weight: 800; }
-#alarmAction { color: #d9dde1; background: #252a30; border: 1px solid #46505a; padding: 6px 10px; font-size: 9px; font-weight: 700; }
-#alarmAction:hover { border-color: #d5a34d; }
-#alarmAction:disabled { color: #636b73; background: #24282d; border-color: #343a40; }
-#alarmHint { color: #818a94; font-size: 10px; }
+#alarmDashboard { background: #f3f6f8; }
+#alarmSummaryNormal, #alarmSummaryActive { border-radius: 5px; padding: 6px 10px; font-family: Consolas; font-size: 10px; font-weight: 800; }
+#alarmSummaryNormal { color: #286b43; background: #edf7ef; border: 1px solid #cbe5d1; }
+#alarmSummaryActive { color: #81540c; background: #fff4dc; border: 1px solid #efd39b; }
+#alarmTable { color: #294458; background: #ffffff; alternate-background-color: #f7f9fa; border: 1px solid #dbe3e9; gridline-color: #e4eaee; selection-background-color: #e2f0f2; selection-color: #183247; }
+#alarmTable QHeaderView::section { color: #536a7b; background: #edf2f5; border: 0; border-right: 1px solid #dbe3e9; border-bottom: 1px solid #dbe3e9; padding: 8px; font-size: 9px; font-weight: 800; }
+#alarmAction { color: #385265; background: #ffffff; border: 1px solid #cbd7df; border-radius: 5px; padding: 7px 11px; font-size: 9px; font-weight: 700; }
+#alarmAction:hover { color: #126d78; border-color: #7ab9c0; background: #f4fafb; }
+#alarmAction:disabled { color: #98a7b2; background: #edf1f4; border-color: #dbe3e9; }
+#alarmHint { color: #718393; font-size: 10px; }
 """

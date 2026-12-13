@@ -17,16 +17,16 @@ from PySide6.QtWidgets import (
 from models.alarm import AlarmPriority, DRUM_LEVEL_ALARMS
 
 
-COLOR_BACKGROUND = "#1b1f24"
-COLOR_PLOT = "#1e2227"
-COLOR_GRID = "#75808b"
-COLOR_TEXT = "#cbd2d8"
-COLOR_LEVEL = "#67c7d1"
-COLOR_SETPOINT = "#e4bb72"
-COLOR_FEEDWATER = "#8fce9d"
-COLOR_STEAM = "#d48b90"
-COLOR_DEMAND = "#929ba5"
-COLOR_VALVE = "#88a9dc"
+COLOR_BACKGROUND = "#f3f6f8"
+COLOR_PLOT = "#ffffff"
+COLOR_GRID = "#d5dfe5"
+COLOR_TEXT = "#536a7b"
+COLOR_LEVEL = "#167e8b"
+COLOR_SETPOINT = "#a96b12"
+COLOR_FEEDWATER = "#34794b"
+COLOR_STEAM = "#b74e58"
+COLOR_DEMAND = "#788b99"
+COLOR_VALVE = "#5275b2"
 
 
 class TrendDashboard(QWidget):
@@ -43,8 +43,8 @@ class TrendDashboard(QWidget):
         self._plots = []
 
         root = QVBoxLayout(self)
-        root.setContentsMargins(12, 12, 12, 10)
-        root.setSpacing(9)
+        root.setContentsMargins(16, 16, 16, 14)
+        root.setSpacing(12)
         root.addLayout(self._build_header())
 
         self.level_plot = self._build_plot(
@@ -61,16 +61,16 @@ class TrendDashboard(QWidget):
         normal_band = pg.LinearRegionItem(
             values=warning_limits,
             orientation="horizontal",
-            brush=pg.mkBrush(89, 136, 101, 25),
+            brush=pg.mkBrush(76, 145, 94, 22),
             movable=False,
         )
         normal_band.setZValue(-10)
         self.level_plot.addItem(normal_band)
         for definition in DRUM_LEVEL_ALARMS:
             color = (
-                "#a94f57"
+                "#bd5961"
                 if definition.priority is AlarmPriority.CRITICAL
-                else "#9f7538"
+                else "#b77e21"
             )
             limit_line = pg.InfiniteLine(
                 pos=definition.limit,
@@ -119,7 +119,7 @@ class TrendDashboard(QWidget):
         maximum_line = pg.InfiniteLine(
             pos=100,
             angle=0,
-            pen=pg.mkPen("#9f7538", width=1, style=Qt.PenStyle.DashLine),
+            pen=pg.mkPen("#b77e21", width=1, style=Qt.PenStyle.DashLine),
             movable=False,
         )
         self.valve_plot.addItem(maximum_line)
@@ -188,8 +188,8 @@ class TrendDashboard(QWidget):
             axis.setStyle(tickFont=self.font())
 
         legend = plot.addLegend(offset=(10, 8))
-        legend.setBrush(pg.mkBrush(30, 34, 39, 205))
-        legend.setPen(pg.mkPen("#404850"))
+        legend.setBrush(pg.mkBrush(255, 255, 255, 238))
+        legend.setPen(pg.mkPen("#dbe3e9"))
         self._plots.append(plot)
         return plot
 
@@ -220,12 +220,12 @@ class TrendDashboard(QWidget):
 
 
 TREND_STYLESHEET = """
-#trendDashboard { background: #1b1f24; }
-#trendPlot { border: 1px solid #363e46; }
-#trendCaption { color: #939ca5; font-size: 10px; font-weight: 700; }
-#trendWindow { color: #e1e5e8; background: #20252b; border: 1px solid #46505a; padding: 4px 9px; }
-#trendWindow QAbstractItemView { color: #e1e5e8; background: #20252b; selection-background-color: #34505a; }
-#trendClear { color: #d9dde1; background: #252a30; border: 1px solid #46505a; padding: 5px 10px; font-weight: 700; }
-#trendClear:hover { border-color: #75bbc8; }
-#trendHint { color: #818a94; font-size: 10px; }
+#trendDashboard { background: #f3f6f8; }
+#trendPlot { border: 1px solid #dbe3e9; border-radius: 7px; }
+#trendCaption { color: #647789; font-size: 10px; font-weight: 700; }
+#trendWindow { color: #183247; background: #ffffff; border: 1px solid #cbd7df; border-radius: 5px; padding: 5px 9px; }
+#trendWindow QAbstractItemView { color: #183247; background: #ffffff; selection-background-color: #e7f3f4; }
+#trendClear { color: #385265; background: #ffffff; border: 1px solid #cbd7df; border-radius: 5px; padding: 6px 11px; font-weight: 700; }
+#trendClear:hover { color: #126d78; border-color: #7ab9c0; background: #f4fafb; }
+#trendHint { color: #718393; font-size: 10px; }
 """

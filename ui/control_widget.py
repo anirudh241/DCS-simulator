@@ -1,5 +1,7 @@
 """Read-only visualization of a completed LIC-001 control calculation."""
 
+import math
+
 from PySide6.QtCore import QPointF, Qt, QTimer
 from PySide6.QtGui import QColor, QFont, QPainter, QPen, QPolygonF
 from PySide6.QtWidgets import (
@@ -71,7 +73,8 @@ class ControlDiagram(ZoomGraphicsView):
         self._arrow([(30, 585), (10, 585), (10, 125), (30, 125)])
         self.gains = ControlBlock._text(self.scene(), "PID GAINS\nWaiting for first step", 718, 490, 12)
         ControlBlock._text(
-            self.scene(), "Feedback uses the resulting level\non the next simulation step.",
+            self.scene(),
+            "Feedback uses LT-001 PV on the next step;\ntrue drum level shows actual process state.",
             30, 692, 10, "#a6b4bf",
         )
 
@@ -86,6 +89,7 @@ class ControlDiagram(ZoomGraphicsView):
         side = QPointF(-direction.y(), direction.x())
         triangle = QPolygonF([end, end - direction * 9 + side * 4, end - direction * 9 - side * 4])
         self.scene().addPolygon(triangle, pen, QColor(color))
+
 
 class ControlDashboard(QWidget):
     """Show cached telemetry, never call a controller from a rendering method."""
@@ -126,7 +130,7 @@ class ControlDashboard(QWidget):
         branches = QVBoxLayout()
         for text, name in (
             ("Steam demand → Feedforward", "overviewFeedforward"),
-            ("Level error → PID correction", "overviewFeedback"),
+            ("LT-001 error → PID correction", "overviewFeedback"),
         ):
             label = QLabel(text)
             label.setObjectName(name)
@@ -136,7 +140,10 @@ class ControlDashboard(QWidget):
         destination.setObjectName("overviewDestination")
         destination.setWordWrap(True)
         overview_layout.addWidget(destination, 1)
-        overview.setAccessibleName("Steam demand drives feedforward. Level error drives PID correction. Both combine to control the valve and drum.")
+        overview.setAccessibleName(
+            "Steam demand drives feedforward. Level error drives PID correction. "
+            "Both combine to control the valve and drum."
+        )
         root.addWidget(overview)
         self.attention = QLabel("Feedforward anticipates load; PID corrects the level error.")
         self.attention.setObjectName("controlAttention")
@@ -147,7 +154,9 @@ class ControlDashboard(QWidget):
         self.status.setWordWrap(True)
         root.addWidget(self.status)
         root.addWidget(self.diagram, 1)
-        self.limits = QLabel("Limits: PID trim ±50% · valve command 0–100% · integral accumulator ±1000 mm·s")
+        self.limits = QLabel(
+            "Limits: PID trim ±50% · valve command 0–100% · integral accumulator ±1000 mm·s"
+        )
         self.limits.setObjectName("controlHint")
         self.limits.setWordWrap(True)
         root.addWidget(self.limits)
@@ -170,21 +179,27 @@ class ControlDashboard(QWidget):
                 "WAITING FOR FIRST STEP · Press Start to see the actual calculation. "
                 f"Requested SP {requested_setpoint:.1f} mm · demand {requested_demand:.1f}%"
             )
-            # Engine.reset() can invalidate a previously displayed calculation.
             if self._last_sample is not None:
                 for block in self.diagram.blocks.values():
                     block.update("Waiting for first calculation")
                 self.diagram.gains.setText("PID GAINS\nWaiting for first step")
                 self._last_sample = None
-                self.limits.setText("Limits: PID trim ±50% · valve command 0–100% · integral accumulator ±1000 mm·s")
+                self.limits.setText(
+                    "Limits: PID trim ±50% · valve command 0–100% · integral accumulator ±1000 mm·s"
+                )
             return
 
         c, p = sample.control, sample.control.pid
         pending = requested_setpoint != p.setpoint or requested_demand != c.steam_demand_pct
         state = "LIVE" if running else "PAUSED"
+        lt_fault = sample.sensors.level.fault.value if sample.sensors else "NORMAL"
         self.status.setText(
-            f"{state} · Last completed step {sample.step_number} · Δt {p.dt:.2f} s"
-            + (f" · Pending next step: SP {requested_setpoint:.1f} mm, demand {requested_demand:.1f}%" if pending else "")
+            f"{state} · Last completed step {sample.step_number} · Δt {p.dt:.2f} s · LT-001: {lt_fault}"
+            + (
+                f" · Pending next step: SP {requested_setpoint:.1f} mm, demand {requested_demand:.1f}%"
+                if pending
+                else ""
+            )
         )
         if sample is self._last_sample:
             return
@@ -192,39 +207,57 @@ class ControlDashboard(QWidget):
         if previous is not None and sample.step_number <= previous.step_number:
             self._clear_demand_emphasis()
             self._large_error = False
-        if (previous is not None and sample.step_number == previous.step_number + 1
-                and c.steam_demand_pct != previous.control.steam_demand_pct):
+        if (
+            previous is not None
+            and sample.step_number == previous.step_number + 1
+            and c.steam_demand_pct != previous.control.steam_demand_pct
+        ):
             self._demand_changed = True
             self._emphasis_timer.start()
-        # Hysteresis avoids flickering around the 25 mm emphasis threshold.
         self._large_error = abs(p.error) >= (20.0 if self._large_error else 25.0)
         self._last_sample = sample
         b = self.diagram.blocks
-        b["inputs"].update(f"SP       {p.setpoint:8.2f} mm\nLevel in {p.process_value:8.2f} mm\nDemand   {c.steam_demand_pct:8.2f} %")
+
+        pv_text = f"{p.process_value:8.2f} mm" if math.isfinite(p.process_value) else "     BAD"
+        b["inputs"].update(
+            f"SP       {p.setpoint:8.2f} mm\nLevel in {pv_text}\nDemand   {c.steam_demand_pct:8.2f} %",
+            limited=(lt_fault != "NORMAL"),
+        )
         b["error"].update(
-            f"Error    {p.error:+8.2f} mm\n\ne = SP − measured level\n"
+            f"Error    {p.error:+8.2f} mm\n\ne = SP − LT-001 PV\n"
             + ("LARGE LEVEL ERROR\n" if self._large_error else "")
-            + ("Level below setpoint" if p.error > 0 else "Level above setpoint" if p.error < 0 else "Level at setpoint"),
+            + (
+                "Level below setpoint"
+                if p.error > 0
+                else "Level above setpoint"
+                if p.error < 0
+                else "Level at setpoint"
+            ),
             self._large_error,
         )
         b["pid"].update(
             f"P      {p.proportional:+9.2f} %\nI      {p.integral:+9.2f} %\nD      {p.derivative:+9.2f} %\n"
             f"Sum    {p.raw_output:+9.2f} %\nTrim   {p.output:+9.2f} %\n"
-            + ("TRIM LIMITED" if p.output_limited else "Trim within limits"), p.output_limited,
+            + ("TRIM LIMITED" if p.output_limited else "Trim within limits"),
+            p.output_limited,
         )
         self._update_feedforward()
         self._update_attention()
-        b["sum"].update(f"FF + limited PID trim\n\nFF       {c.feedforward_pct:+8.2f} %\nTrim     {p.output:+8.2f} %\nCombined {c.combined_output_pct:+8.2f} %")
+        b["sum"].update(
+            f"FF + limited PID trim\n\nFF       {c.feedforward_pct:+8.2f} %\n"
+            f"Trim     {p.output:+8.2f} %\nCombined {c.combined_output_pct:+8.2f} %"
+        )
         b["command"].update(
             f"Clamp combined to 0–100%\n\nCommand  {c.valve_command_pct:8.2f} %\n\n"
-            + ("COMMAND LIMITED" if c.command_limited else "Command within limits"), c.command_limited,
+            + ("COMMAND LIMITED" if c.command_limited else "Command within limits"),
+            c.command_limited,
         )
         b["valve"].update(
             f"Opening  {sample.valve_position_pct:8.2f} %\nFlow     {sample.feedwater_flow:8.2f} %\n\n"
             f"Flow = {c.max_feedwater_flow:g} × opening/100\nInstant linear response"
         )
         b["drum"].update(
-            f"Level in {p.process_value:8.2f} mm\nLevel out{sample.resulting_level_mm:8.2f} mm\n\n"
+            f"True lvl {sample.true_level_mm:8.2f} mm\nLevel out{sample.resulting_level_mm:8.2f} mm\n\n"
             "Flow imbalance changes\nlevel over this step."
         )
         self.diagram.gains.setText(
@@ -256,11 +289,19 @@ class ControlDashboard(QWidget):
 
     def _update_attention(self):
         cues = []
+        if (
+            self._last_sample
+            and self._last_sample.sensors
+            and self._last_sample.sensors.level.fault.value != "NORMAL"
+        ):
+            cues.append(f"LT-001 fault: {self._last_sample.sensors.level.fault.value}")
         if self._demand_changed:
             cues.append("Demand changed — feedforward updated")
         if self._large_error:
             cues.append("Large level error — follow the PID correction")
-        self.attention.setText(" · ".join(cues) if cues else "Feedforward anticipates load; PID corrects the level error.")
+        self.attention.setText(
+            " · ".join(cues) if cues else "Feedforward anticipates load; PID corrects the level error."
+        )
 
 
 CONTROL_STYLESHEET = """
